@@ -8,6 +8,19 @@ let hasModifications = false;
 let sizeOfText = 0;
 let pdf = null;
 
+
+const xmp_correspondence = {
+    ":creatortool" : "Creator",
+    ":producer" : "Producer",
+    ":title" : "Title",
+    ":creator" : "Author",
+};
+
+const xmp_correspondence_reversed = Object.fromEntries(
+    Object.entries(xmp_correspondence).map(([key, value]) => [value, key])
+);
+
+
 function responsiveDisplay() {
     let menu = document.getElementById('sidebarTools');
     let menuOffcanvas = new bootstrap.Offcanvas(menu);
@@ -37,7 +50,40 @@ async function loadPDF(pdfBlob) {
 
     const metadata = await pdf.getMetadata()
     const attachments = await pdf.getAttachments();
-
+    
+    
+    // overwrite meta values with values from XMP
+    
+    if (metadata.metadata) {
+        
+        Object.entries(metadata.metadata.getAll()).forEach(([key, value]) => {
+            
+            Object.keys(xmp_correspondence).forEach(key_xmp => {
+                
+                if (!key.endsWith(key_xmp)) {
+                    return;
+                }
+                
+                const key_meta = xmp_correspondence[key_xmp];
+                let new_value;
+                
+                if (":creator" === key_xmp) {
+                    new_value = value.join(", ");
+                } else {
+                    new_value = value;
+                }
+                
+                metadata.info[key_meta] = new_value;
+                
+            });
+            
+        });
+        
+    }
+    
+    
+    // prepare the form display
+    
     resetMetadatas();
 
     for(fieldKey in defaultFields) {
@@ -325,16 +371,107 @@ async function save() {
         pdf.getInfoDict().delete(PDFName.of(el))
     });
 
+    
+    // set up of the XMP storage
+    
+    let xmp;
+    const ref = pdf.catalog.get(PDFName.of("Metadata"));
+    
+    if (ref) {
+        
+        let xmlStr = new TextDecoder().decode(pdf.context.lookup(ref).contents);
+        xmp = new DOMParser().parseFromString(xmlStr, "application/xml");
+        
+        deletedMetadata.forEach(label => {
+            
+            const key_xmp = xmp_correspondence_reversed[label];
+            
+            if (key_xmp) {
+                
+                const nodeIterator = document.createNodeIterator(
+                    xmp, NodeFilter.SHOW_ELEMENT);
+                
+                while ((currentNode = nodeIterator.nextNode())) {
+                    
+                    if (!currentNode.tagName.toLowerCase().endsWith(key_xmp)) {
+                        continue;
+                    }
+                    
+                    currentNode.remove();
+                    
+                }
+                
+            }
+            
+        });
+        
+    }
+    
+    
     ([...document.getElementsByClassName('input-metadata')] || []).forEach(function (el) {
         const label = el.querySelector('label').innerText
         const input = el.querySelector('input').value
-
+        
         if ('fromAttachment' in el.querySelector('input').dataset) {
             return;
         }
-
+        
+        if (xmp) {
+            
+            const key_xmp = xmp_correspondence_reversed[label];
+            
+            if (key_xmp) {
+                
+                const nodeIterator = document.createNodeIterator(
+                    xmp, NodeFilter.SHOW_ELEMENT);
+                
+                while ((currentNode = nodeIterator.nextNode())) {
+                    
+                    if (!currentNode.tagName.toLowerCase().endsWith(key_xmp)) {
+                        continue;
+                    }
+                    
+                    if (":creator" === key_xmp) {
+                        
+                        const sequence = document.createElement("rdf:Seq");
+                        
+                        const auteur = document.createElement("rdf:li");
+                        auteur.textContent = input;
+                        
+                        sequence.appendChild(auteur);
+                        
+                        currentNode.innerHTML = "";
+                        currentNode.appendChild(sequence);
+                        
+                    } else {
+                        currentNode.textContent = input;
+                    }
+                    
+                }
+                
+            }
+            
+        }
+        
         pdf.getInfoDict().set(PDFName.of(label), PDFHexString.fromText(input));
+        
     });
+    
+    
+    if (xmp) {
+        
+        let xmlStr = new XMLSerializer().serializeToString(xmp);
+        
+        pdf.context.assign(
+            ref
+            , pdf.context.stream(
+                new TextEncoder().encode(xmlStr)
+                , {Type: "Metadata", Subtype: "XML"}
+            )
+        );
+        
+    }
+    
 
     const newPDF = new Blob([await pdf.save()], {type: "application/pdf"});
 

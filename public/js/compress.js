@@ -1,5 +1,20 @@
 let isDavPath = false;
 
+function getProcessedPdfFilename(disposition) {
+    const match = (disposition || '').match(/(?:^|;)\s*filename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^";]*))/i);
+    if (!match) {
+        return 'document.pdf';
+    }
+    // Web::send quotes a PHP urlencode() value. Only raw pluses represent spaces.
+    const name = match[1] !== undefined ? match[1].replace(/\\(.)/g, '$1') : match[2].trim();
+    try {
+        const decoded = decodeURIComponent(name.replace(/\+/g, ' '));
+        return decoded.trim() ? decoded : 'document.pdf';
+    } catch {
+        return name;
+    }
+}
+
 async function handleFileChange() {
     document.querySelector('#error_message').classList.add('d-none');
     document.querySelector('#card_resultat').classList.add('d-none');
@@ -55,7 +70,7 @@ document.addEventListener('DOMContentLoaded', async function () {
               document.querySelector('#error_message').classList.remove('d-none');
               document.querySelector('#error_message').innerText = trad["Your pdf is already optimized"];
           } else if (response.ok) {
-              let filename = decodeURI(response.headers.get('content-disposition').replace('attachment; filename=', ''));
+              let filename = getProcessedPdfFilename(response.headers.get('content-disposition'));
               let blob = await response.blob();
 
               document.querySelector('#card_resultat h6').classList.remove('d-none');
